@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "云端接码 - 临时邮箱",
-  description: "免费临时邮箱，极速接收验证码和登录链接",
+  title: "臨時信箱接碼",
+  description: "即時接收臨時郵箱驗證碼，支援 PixVerse 驗證碼識別和一鍵複製",
 };
 
 export default function RootLayout({

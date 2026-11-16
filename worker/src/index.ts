@@ -512,6 +512,81 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     return Response.json({ emails }, { headers });
   }
 
+  // GET /api/all-emails — metadata for the latest received emails (admin only)
+  if (url.pathname === "/api/all-emails" && request.method === "GET") {
+    if (!await checkAuthFull(request, env)) {
+      return Response.json({ error: "unauthorized" }, { status: 401, headers });
+    }
+    const rows = await env.DB.prepare(
+      "SELECT id, mail_to as 'to', mail_from as 'from', subject, text_body, html_body, timestamp FROM emails ORDER BY timestamp DESC LIMIT 200"
+    ).all();
+    const linkFilter = (await getConfig(env.DB, "link_filter")) || "auth.heygen.com";
+    const emails = ((rows.results || []) as Record<string, unknown>[]).map((row) => {
+      const content = `${(row.html_body as string) || ""} ${(row.text_body as string) || ""}`;
+      let activationLink: string | null = null;
+      if (linkFilter) {
+        const re = /https?:\/\/[^\s"'<>)]+/g;
+        let match: RegExpExecArray | null;
+        while ((match = re.exec(content)) !== null) {
+          if (match[0].includes(linkFilter)) { activationLink = match[0].replace(/[.,;!?]+$/, ""); break; }
+        }
+      }
+      return { id: row.id, to: row.to, from: row.from, subject: row.subject, timestamp: row.timestamp, activationLink };
+    });
+    return Response.json({ emails }, { headers });
+  }
+
+  // GET /api/stream?tag=xxx&since=timestamp&token=... — live updates for one tag.
+  // EventSource cannot send Authorization headers, so accept the admin token in the query string.
+  if (url.pathname === "/api/stream" && request.method === "GET") {
+    const token = url.searchParams.get("token") || "";
+    if (!token || token !== env.ADMIN_PASSWORD) {
+      return Response.json({ error: "unauthorized" }, { status: 401, headers });
+    }
+    const tag = (url.searchParams.get("tag") || "").toLowerCase();
+    if (!tag) return Response.json({ error: "tag required" }, { status: 400, headers });
+    const since = parseInt(url.searchParams.get("since") || "0", 10) || Date.now() - 5000;
+    const encoder = new TextEncoder();
+    let closed = false;
+    const stream = new ReadableStream({
+      async start(controller) {
+        let lastTs = since;
+        const send = (data: object) => {
+          if (closed) return false;
+          try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`)); return true; }
+          catch { closed = true; return false; }
+        };
+        send({ type: "connected" });
+        const linkFilter = (await getConfig(env.DB, "link_filter")) || "auth.heygen.com";
+        while (!closed) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 5000));
+          if (closed) break;
+          try {
+            const rows = await env.DB.prepare(
+              "SELECT e.id, e.mail_to as 'to', e.mail_from as 'from', e.subject, e.html_body, e.text_body, e.timestamp FROM emails e INNER JOIN passwords p ON p.address = e.mail_to WHERE (p.label = ? OR e.mail_to LIKE ?) AND e.timestamp > ? ORDER BY e.timestamp ASC LIMIT 20"
+            ).bind(tag, `%-${tag}@%`, lastTs).all();
+            for (const row of (rows.results || []) as Record<string, unknown>[]) {
+              const content = `${(row.html_body as string) || ""} ${(row.text_body as string) || ""}`;
+              let activationLink: string | null = null;
+              if (linkFilter) {
+                const re = /https?:\/\/[^\s"'<>)]+/g;
+                let match: RegExpExecArray | null;
+                while ((match = re.exec(content)) !== null) {
+                  if (match[0].includes(linkFilter)) { activationLink = match[0].replace(/[.,;!?]+$/, ""); break; }
+                }
+              }
+              if (!send({ type: "email", email: { id: row.id, to: row.to, from: row.from, subject: row.subject, timestamp: row.timestamp, activationLink } })) break;
+              lastTs = Math.max(lastTs, (row.timestamp as number) || lastTs);
+            }
+            send({ type: "ping" });
+          } catch { break; }
+        }
+      },
+      cancel() { closed = true; },
+    });
+    return new Response(stream, { headers: { ...headers, "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" } });
+  }
+
   // GET /api/email-detail?id=xxx — full email content (html + text) on demand
   if (url.pathname === "/api/email-detail" && request.method === "GET") {
     const id = url.searchParams.get("id") || "";
