@@ -15,36 +15,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         run: npm run build
 
       - name: Create release archive
+        shell: bash
         run: |
-          tar -czf /tmp/release-${{ github.ref_name }}.tar.gz \
-            --exclude='.git' \
-            --exclude='node_modules' \
-            --exclude='.next' \
-            .
-          mv /tmp/release-${{ github.ref_name }}.tar.gz .
+          set -euo pipefail
+          archive="release-$GITHUB_REF_NAME.tar.gz"
+          mkdir -p -- "$(dirname -- "$archive")"
+          git archive --format=tar.gz --output="$archive" HEAD -- . ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.dev.vars*' ':(exclude,glob)**/*.pem' ':(exclude,glob)**/*.key'
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: release-${{ github.ref_name }}.tar.gz
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: release-${{ github.ref_name }}.tar.gz
           generate_release_notes: true

@@ -1,6 +1,13 @@
 node_modules
 .next
-.env*.local
 .wrangler
 .vercel
-.env.deploy.local
+.env
+.env.*
+!.env.example
+!.env.deploy.local.example
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*.tsbuildinfo
